@@ -36,11 +36,19 @@ dialog{border:0;padding:0;max-width:96vw;background:#000}
 dialog img{display:block;max-width:96vw;max-height:80vh}
 dialog div{display:flex;justify-content:space-between;padding:8px;gap:8px}
 
-.duegroup{background:var(--card,var(--bg));border:1px solid var(--line,#ccc);border-radius:14px;margin:0 0 10px;padding:0 0 4px}
-.duegroup>summary{list-style:none;cursor:pointer;display:flex;flex-direction:column;gap:6px;padding:14px 16px;position:relative}
+
+.duegroup{background:var(--card);border:1px solid var(--line);border-radius:12px;margin:0 0 8px;padding:0 0 2px}
+.duegroup>summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:1fr auto;column-gap:8px;align-items:center;padding:8px 38px 8px 14px;position:relative}
 .duegroup>summary::-webkit-details-marker{display:none}
-.duegroup>summary::after{content:"\25BE";position:absolute;right:16px;top:14px;font-size:1.1em;opacity:.7}
+.duegroup>summary::after{content:"\25BE";position:absolute;right:14px;top:50%;transform:translateY(-50%);font-size:1.1em;opacity:.7}
 .duegroup[open]>summary::after{content:"\25B4"}
-.duegroup>summary small{opacity:.8}
-.duegroup>.row{width:calc(100% - 16px);margin:6px 8px 4px}
-.duegroup>summary .tag{align-self:flex-start}
+.duegroup>summary b{grid-column:1;line-height:1.2}
+.duegroup>summary .tag{grid-column:2;grid-row:1;margin:0}
+.duegroup>summary small{grid-column:1/-1;opacity:.8;line-height:1.2}
+.duegroup>.row{width:calc(100% - 16px);margin:4px 8px 4px;padding:8px 12px;min-height:0}
+#back{font-size:28px;line-height:1;padding:0;width:44px}
+textarea{overflow:hidden;resize:none}
+.datewrap{position:relative;display:flex;gap:8px;align-items:stretch}
+.datewrap input[name]{flex:1}
+.calbtn{min-width:52px;font-size:22px;padding:0}
+.datehide{position:absolute;left:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none}

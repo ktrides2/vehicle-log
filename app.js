@@ -200,6 +200,9 @@ function dueGroups(alerts) {
   }).join('');
 }
 
+/* a date text box with a calendar button; typing m/d/y or month/year still works */
+const dateField = (label, name, iso, ph = '') => `<label>${label}<span class="datewrap"><input name="${name}" value="${esc(showDate(iso))}" placeholder="${esc(ph)}" autocomplete="off"><button type="button" class="calbtn" data-pick-date aria-label="Pick from calendar">&#128197;</button><input type="date" class="datehide" tabindex="-1" aria-hidden="true"></span></label>`;
+
 const screens = {
   home() {
     const alerts = data.intervals.map(i => ({ i, d: due(i) })).filter(x => x.d && x.d.level).sort((a, b) => b.d.level - a.d.level);
@@ -256,7 +259,7 @@ const screens = {
     return [id === 'new' ? `New entry: ${v}` : `Edit entry: ${v}`, `<form data-form="log" data-id="${esc(id)}" data-vehicle="${esc(v)}">
       <label>Job<input name="job" list="jobs" required value="${esc(l.job)}" autocomplete="off"></label>
       <datalist id="jobs">${jobsOf(v).map(j => `<option value="${esc(j)}">`).join('')}</datalist>
-      <label>Date (month/day/year)<input name="date" value="${esc(showDate(l.date))}" placeholder="${showDate(today())}"></label>
+      ${dateField('Date (month/day/year)', 'date', l.date, showDate(today()))}
       <label>Miles<input name="miles" inputmode="numeric" value="${esc(l.miles)}"></label>
       <label>Hours<input name="hours" inputmode="decimal" value="${esc(l.hours)}"></label>
       <label>Notes<textarea name="notes" rows="3">${esc(l.notes)}</textarea></label>
@@ -279,7 +282,7 @@ const screens = {
     return [`${v}: ${job}`, `<form data-form="intervals" data-id="${esc(iv.id || 'new')}" data-vehicle="${esc(v)}" data-job="${esc(job)}">
       <label>Every how many miles<input name="everyMiles" inputmode="numeric" value="${esc(iv.everyMiles)}"></label>
       <label>Every how many months<input name="everyMonths" inputmode="numeric" value="${esc(iv.everyMonths)}"></label>
-      <label>Where this came from<input name="source" value="${esc(iv.source)}"></label>
+      <label>Where this came from<textarea name="source" rows="2">${esc(iv.source)}</textarea></label>
       <button class="main">Save</button></form>`];
   },
   vehicle(name) {
@@ -295,7 +298,7 @@ const screens = {
     return [`${name} odometer`, `<form data-form="vehicles" data-id="${esc(c.id)}" data-stamp="1">
       <label>Odometer (miles)<input name="miles" inputmode="numeric" value="${esc(c.miles)}"></label>
       <label>Hours meter<input name="hours" inputmode="decimal" value="${esc(c.hours)}"></label>
-      <label>As of (month/day/year)<input name="read" value="${esc(showDate(c.read || today()))}"></label>
+      ${dateField('As of (month/day/year)', 'read', c.read || today())}
       <p class="note">The highest mileage in your service entries counts too, so due dates stay accurate.</p>
       <button class="main">Save</button></form>`];
   },
@@ -313,7 +316,7 @@ const screens = {
     const laterIso = new Date(later - later.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
     return [`Hide: ${job}`, `<p class="note">${esc(v)}: ${esc(job)} stays in your log. The reminder comes back on the date or mileage below, whichever is first, or when you log this job.</p>
       <form data-form="intervals" data-id="${esc(iv.id || 'new')}" data-vehicle="${esc(v)}" data-job="${esc(job)}">
-      <label>Hide until (month/day/year)<input name="snoozeDate" value="${esc(showDate(laterIso))}"></label>
+      ${dateField('Hide until (month/day/year)', 'snoozeDate', laterIso)}
       <label>Or until the odometer reaches (miles, optional)<input name="snoozeMiles" inputmode="numeric"></label>
       <button class="main">Hide reminder</button></form>`];
   },
@@ -344,6 +347,7 @@ function render(fromSync) {
   const [title, html] = !config && !data.vehicles.length ? screens.setup() : (screens[name] || screens.home)(...args);
   $('#title').textContent = title;
   $('#view').innerHTML = html;
+  document.querySelectorAll('#view textarea').forEach(grow);
   $('#back').hidden = !route().length;
   paintStatus(); paintPhotos();
 }
@@ -409,7 +413,15 @@ addEventListener('hashchange', () => { if (readInvite()) sync(); render(); scrol
 addEventListener('online', sync);
 addEventListener('offline', () => setStatus('Offline'));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
-document.addEventListener('input', e => { if (e.target.id === 'q') search(e.target.value); });
+document.addEventListener('input', e => { if (e.target.id === 'q') search(e.target.value); if (e.target.tagName === 'TEXTAREA') grow(e.target); });
+const grow = t => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-pick-date]'); if (!b) return;
+  const wrap = b.parentElement, text = wrap.querySelector('input[name]'), pick = wrap.querySelector('input[type=date]');
+  const iso = parseDate(text.value); pick.value = /^\d{4}-\d\d-\d\d$/.test(iso) ? iso : today();
+  pick.onchange = () => { if (pick.value) text.value = showDate(pick.value); };
+  try { pick.showPicker(); } catch (_) { pick.focus(); pick.click(); }
+});
 
 document.addEventListener('click', async e => {
   const b = e.target.closest('button, img');

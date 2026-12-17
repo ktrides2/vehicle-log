@@ -1,5 +1,5 @@
 // Keeps the app itself available with no signal. Raise VERSION when files change.
-const VERSION = 'vehicle-log-3';
+const VERSION = 'vehicle-log-4';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(
   caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
