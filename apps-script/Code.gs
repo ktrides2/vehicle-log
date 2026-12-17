@@ -6,7 +6,8 @@ const TABLES = {
   vehicles:  { tab: 'Vehicles',  cols: { name:'Vehicle', full:'Full name', year:'Year', vin:'VIN', miles:'Latest miles', hours:'Latest hours', read:'Reading date' } },
   specs:     { tab: 'Specs',     cols: { vehicle:'Vehicle', item:'Item', value:'Value', notes:'Notes', job:'Show with job' } },
   log:       { tab: 'Log',       cols: { vehicle:'Vehicle', date:'Date', job:'Job', miles:'Miles', hours:'Hours', notes:'Notes' } },
-  intervals: { tab: 'Intervals', cols: { vehicle:'Vehicle', job:'Job', everyMiles:'Every miles', everyMonths:'Every months', source:'Source' } },
+  intervals: { tab: 'Intervals', cols: { vehicle:'Vehicle', job:'Job', everyMiles:'Every miles', everyMonths:'Every months', source:'Source', snoozeDate:'Hidden until date', snoozeMiles:'Hidden until miles' } },
+  links:     { tab: 'Links',     cols: { vehicle:'Vehicle', title:'Title', url:'URL', notes:'Notes' } },
   photos:    { tab: 'Photos',    cols: { parent:'Attached to', file:'Drive file', added:'Added' } }
 };
 
@@ -73,8 +74,19 @@ function reply_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
+function headers_(def) {
+  return Object.keys(def.cols).map(function (k) { return def.cols[k]; }).concat(['ID']);
+}
+
 function read_(def) {
-  const sheet = SpreadsheetApp.getActive().getSheetByName(def.tab);
+  const ss = SpreadsheetApp.getActive();
+  let sheet = ss.getSheetByName(def.tab);
+  // A tab or column added in a newer version of this script is created on first use.
+  const have = sheet ? sheet.getRange(1, 1, 1, Math.max(sheet.getLastColumn(), 1)).getValues()[0] : [];
+  if (!sheet || headers_(def).some(function (h) { return have.indexOf(h) < 0; })) {
+    prepare_(ss, def);
+    sheet = ss.getSheetByName(def.tab);
+  }
   const values = sheet.getDataRange().getDisplayValues();
   return { sheet: sheet, head: values[0], rows: values.slice(1) };
 }

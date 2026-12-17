@@ -1,5 +1,5 @@
 'use strict';
-const TABLES = ['vehicles', 'specs', 'log', 'intervals', 'photos'];
+const TABLES = ['vehicles', 'specs', 'log', 'intervals', 'photos', 'links'];
 const empty = () => Object.fromEntries(TABLES.map(t => [t, []]));
 let data = empty(), queue = [], config = null, db, status = '', syncing = false, tab = 'service';
 const $ = s => document.querySelector(s);
@@ -9,6 +9,29 @@ const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLow
 const num = v => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return Number.isFinite(n) ? n : null; };
 const fmt = v => num(v) === null ? '' : num(v).toLocaleString('en-US');
 const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+// Dates are shown as month/day/year. They are stored as year-month-day so they sort correctly in the sheet.
+const showDate = s => {
+  s = String(s ?? '').trim();
+  let m;
+  if ((m = s.match(/^(\d{4})-(\d\d)-(\d\d)$/))) return `${+m[2]}/${+m[3]}/${m[1]}`;
+  if ((m = s.match(/^(\d{4})-(\d\d)$/))) return `${+m[2]}/${m[1]}`;
+  if ((m = s.match(/^(\d{4}) summer$/i))) return `Summer ${m[1]}`;
+  return s;
+};
+const parseDate = s => {
+  s = String(s ?? '').trim();
+  let m;
+  if ((m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2}|\d{4})$/))) {
+    const y = m[3].length === 2 ? 2000 + +m[3] : +m[3], mo = +m[1], d = +m[2], t = new Date(y, mo - 1, d);
+    return t.getFullYear() === y && t.getMonth() === mo - 1 && t.getDate() === d ? `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}` : s;
+  }
+  if ((m = s.match(/^(\d{1,2})[\/.-](\d{4})$/)) && +m[1] >= 1 && +m[1] <= 12) return `${m[2]}-${m[1].padStart(2, '0')}`;
+  if ((m = s.match(/^summer (\d{4})$/i))) return `${m[1]} summer`;
+  return s;
+};
+const goodDate = s => !s || /^\d{4}(-\d\d){0,2}$/.test(s) || /^\d{4} summer$/.test(s);
+const DATE_HELP = 'Please type the date like 12/14/2026. A month and year (12/2026) or just a year (2026) also works.';
+const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
 
 /* storage */
 function openDb() {
@@ -97,11 +120,16 @@ function dateOf(s) {
 }
 const byNewest = (a, b) => (dateOf(b.date) || 0) - (dateOf(a.date) || 0) || (num(b.miles) || 0) - (num(a.miles) || 0);
 const logsFor = (v, job) => data.log.filter(l => l.vehicle === v && (!job || same(l.job, job))).sort(byNewest);
-function reading(v, field) {
+// The highest reading wins, whether it was typed as an odometer reading or came from a service entry.
+function odo(v, field) {
   const car = data.vehicles.find(x => x.name === v) || {};
-  const all = [num(car[field]), ...data.log.filter(l => l.vehicle === v).map(l => num(l[field]))].filter(n => n !== null);
-  return all.length ? Math.max(...all) : null;
+  const c = [];
+  if (num(car[field]) !== null) c.push({ n: num(car[field]), d: car.read });
+  data.log.filter(l => l.vehicle === v && num(l[field]) !== null).forEach(l => c.push({ n: num(l[field]), d: l.date }));
+  return c.length ? c.reduce((a, b) => (b.n > a.n ? b : a)) : null;
 }
+const reading = (v, field) => { const o = odo(v, field); return o ? o.n : null; };
+const odoLine = (o, unit) => o ? `${fmt(o.n)} ${unit}${o.d ? ' as of ' + showDate(o.d) : ''}` : '';
 function due(iv) {
   const last = logsFor(iv.vehicle, iv.job)[0];
   if (!last) return null;
@@ -116,10 +144,17 @@ function due(iv) {
   if (months && when) {
     const d = new Date(when); d.setMonth(d.getMonth() + months);
     const days = (d - new Date()) / 864e5;
-    notes.push((days < 0 ? 'was due ' : 'due ') + d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }));
+    notes.push((days < 0 ? 'was due ' : 'due ') + (d.getMonth() + 1) + '/' + d.getFullYear());
     level = Math.max(level, days < 0 ? 2 : days <= 30 ? 1 : 0);
   }
-  return notes.length ? { level, text: notes.join(', ') } : null;
+  if (!notes.length) return null;
+  // A hidden reminder comes back on its date or mileage, whichever is first.
+  const sd = dateOf(iv.snoozeDate || ''), sm = num(iv.snoozeMiles);
+  if (level && (sd || sm !== null)) {
+    const back = (sd && new Date() >= sd) || (sm !== null && now !== null && now >= sm);
+    if (!back) return { level: 0, text: notes.join(', '), snoozed: true };
+  }
+  return { level, text: notes.join(', ') };
 }
 const dueTag = d => d && d.level ? `<span class="tag ${d.level === 2 ? 'over' : 'soon'}">${d.level === 2 ? 'Overdue' : 'Due soon'}: ${esc(d.text)}</span>` : '';
 
@@ -142,7 +177,7 @@ function specsForJob(v, job) {
 const link = (...p) => '#/' + p.map(encodeURIComponent).join('/');
 const row = (href, title, sub = '', extra = '') => `<button class="row" data-go="${esc(href)}"><b>${esc(title)}</b><small>${esc(sub)}</small>${extra}</button>`;
 const jobsOf = v => [...new Map([...logsFor(v), ...data.intervals.filter(i => i.vehicle === v)].map(r => [r.job.toLowerCase(), r.job])).values()].sort((a, b) => a.localeCompare(b));
-const logLine = l => [l.date || 'No date', l.miles && fmt(l.miles) + ' mi', l.hours && l.hours + ' h'].filter(Boolean).join(' · ');
+const logLine = l => [showDate(l.date) || 'No date', l.miles && fmt(l.miles) + ' mi', l.hours && l.hours + ' h'].filter(Boolean).join(' · ');
 const photoBlock = parent => `<h2>Photos</h2><div class="photos" data-photos="${esc(parent)}"></div><label>Add a photo<input type="file" accept="image/*" data-add-photo="${esc(parent)}"></label>`;
 
 const screens = {
@@ -151,10 +186,7 @@ const screens = {
     return ['Vehicle log', `<input id="q" type="search" placeholder="Search: wrench, filter, torque…" autocomplete="off">
       <div id="results"></div><div id="homeBody">
       ${alerts.length ? '<h2>Due</h2>' + alerts.map(x => row(link('job', x.i.vehicle, x.i.job), `${x.i.vehicle}: ${x.i.job}`, '', dueTag(x.d))).join('') : ''}
-      <h2>Vehicles</h2><div class="grid">${data.vehicles.map(v => {
-        const m = reading(v.name, 'miles'), h = reading(v.name, 'hours');
-        return row(link('v', v.name), v.name, m !== null ? fmt(m) + ' mi' : h !== null ? fmt(h) + ' h' : v.full);
-      }).join('')}</div>
+      <h2>Vehicles</h2><div class="grid">${data.vehicles.map(v => row(link('v', v.name), v.name, v.full)).join('')}</div>
       <button class="main" data-go="${link('newvehicle')}">Add a vehicle</button></div>`];
   },
   v(name) {
@@ -171,19 +203,28 @@ const screens = {
         .map(s => row(link('spec', name, s.id), s.item, [s.value || 'Not filled in', s.notes].filter(Boolean).join('\n'))).join('')
         + `<button class="main" data-go="${link('spec', name, 'new')}">Add a detail</button>`;
     } else {
-      body = row(link('vehicle', name), car.full || name, [car.year && 'Year ' + car.year, 'VIN ' + (car.vin || 'not filled in')].filter(Boolean).join('\n')) + photoBlock('v:' + name);
+      const ls = data.links.filter(l => l.vehicle === name);
+      body = row(link('vehicle', name), car.full || name, [car.year && 'Year ' + car.year, 'VIN ' + (car.vin || 'not filled in')].filter(Boolean).join('\n'))
+        + '<h2>Manuals and links</h2>'
+        + (ls.map(l => `<div class="linkrow"><a class="row" href="${esc(l.url)}" target="_blank" rel="noopener"><b>${esc(l.title)}</b><small>${esc(l.notes || hostOf(l.url))}</small></a><button data-go="${link('link', name, l.id)}">Edit</button></div>`).join('') || '<p class="note">None yet.</p>')
+        + `<button class="row" style="text-align:center" data-go="${link('link', name, 'new')}">Add a link</button><p class="note">Links need a signal. Save a PDF to your phone to keep a manual offline.</p>`
+        + photoBlock('v:' + name)
+        + `<button class="danger" data-delete-vehicle="${esc(name)}">Delete ${esc(name)}</button>`;
     }
-    const m = reading(name, 'miles'), h = reading(name, 'hours');
-    return [name, `<p class="note">${m !== null ? fmt(m) + ' miles' : ''} ${h !== null ? fmt(h) + ' hours' : ''}</p>
+    const m = odo(name, 'miles'), h = odo(name, 'hours');
+    return [name, `<p class="note">${[m && 'Odometer ' + odoLine(m, 'miles'), h && 'Hours meter ' + odoLine(h, 'hours')].filter(Boolean).map(esc).join('<br>')}</p>
       <button class="main" data-go="${link('entry', name, 'new')}">Add entry</button>
-      <button class="row" style="margin-top:8px;text-align:center" data-go="${link('reading', name)}">Update mileage or hours</button>
+      <button class="row" style="margin-top:8px;text-align:center" data-go="${link('reading', name)}">Update odometer</button>
       <div class="tabs" role="tablist">${[['service', 'Service'], ['specs', 'Specs'], ['info', 'Info']].map(([k, t]) => `<button role="tab" aria-selected="${tab === k}" data-tab="${k}">${t}</button>`).join('')}</div>
       <div style="margin-top:12px">${body}</div>`];
   },
   job(v, job) {
     const iv = data.intervals.find(i => i.vehicle === v && same(i.job, job)), d = iv && due(iv);
     const specs = specsForJob(v, job);
-    return [`${v}: ${job}`, `${dueTag(d)}${d && !d.level ? `<p class="note">${esc(d.text)}</p>` : ''}
+    const hidden = d && d.snoozed;
+    return [`${v}: ${job}`, `${dueTag(d)}${d && !d.level && !hidden ? `<p class="note">${esc(d.text)}</p>` : ''}
+      ${d && d.level ? `<button class="row" data-go="${link('snooze', v, job)}"><b>Hide this reminder</b><small>For a while, without logging a service</small></button>` : ''}
+      ${hidden ? `<p class="note">Reminder hidden until ${esc([iv.snoozeDate && showDate(iv.snoozeDate), iv.snoozeMiles && fmt(iv.snoozeMiles) + ' miles'].filter(Boolean).join(' or '))}.</p><button class="row" data-unsnooze="${esc(iv.id)}"><b>Show it again</b></button>` : ''}
       ${specs.length ? '<h2>What you need</h2>' + specs.map(s => row(link('spec', v, s.id), s.item, [s.value, s.notes].filter(Boolean).join('\n'))).join('') : ''}
       <button class="main" data-go="${link('entry', v, 'new', job)}">Log this job</button>
       <h2>History</h2>${logsFor(v, job).map(l => row(link('entry', v, l.id), logLine(l), l.notes)).join('') || '<p class="note">No record yet.</p>'}
@@ -195,7 +236,7 @@ const screens = {
     return [id === 'new' ? `New entry: ${v}` : `Edit entry: ${v}`, `<form data-form="log" data-id="${esc(id)}" data-vehicle="${esc(v)}">
       <label>Job<input name="job" list="jobs" required value="${esc(l.job)}" autocomplete="off"></label>
       <datalist id="jobs">${jobsOf(v).map(j => `<option value="${esc(j)}">`).join('')}</datalist>
-      <label>Date (year-month-day)<input name="date" value="${esc(l.date)}" placeholder="${today()}"></label>
+      <label>Date (month/day/year)<input name="date" value="${esc(showDate(l.date))}" placeholder="${showDate(today())}"></label>
       <label>Miles<input name="miles" inputmode="numeric" value="${esc(l.miles)}"></label>
       <label>Hours<input name="hours" inputmode="decimal" value="${esc(l.hours)}"></label>
       <label>Notes<textarea name="notes" rows="3">${esc(l.notes)}</textarea></label>
@@ -231,9 +272,11 @@ const screens = {
   },
   reading(name) {
     const c = data.vehicles.find(v => v.name === name) || {};
-    return [`${name} reading`, `<form data-form="vehicles" data-id="${esc(c.id)}" data-stamp="1">
-      <label>Current miles<input name="miles" inputmode="numeric" value="${esc(c.miles)}"></label>
-      <label>Current hours<input name="hours" inputmode="decimal" value="${esc(c.hours)}"></label>
+    return [`${name} odometer`, `<form data-form="vehicles" data-id="${esc(c.id)}" data-stamp="1">
+      <label>Odometer (miles)<input name="miles" inputmode="numeric" value="${esc(c.miles)}"></label>
+      <label>Hours meter<input name="hours" inputmode="decimal" value="${esc(c.hours)}"></label>
+      <label>As of (month/day/year)<input name="read" value="${esc(showDate(c.read || today()))}"></label>
+      <p class="note">The highest mileage in your service entries counts too, so due dates stay accurate.</p>
       <button class="main">Save</button></form>`];
   },
   newvehicle() {
@@ -243,6 +286,25 @@ const screens = {
       <label>Year<input name="year" inputmode="numeric"></label>
       <label>VIN<input name="vin" autocapitalize="characters"></label>
       <button class="main">Save</button></form>`];
+  },
+  snooze(v, job) {
+    const iv = data.intervals.find(i => i.vehicle === v && same(i.job, job)) || {};
+    const later = new Date(); later.setDate(later.getDate() + 30);
+    const laterIso = new Date(later - later.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    return [`Hide: ${job}`, `<p class="note">${esc(v)}: ${esc(job)} stays in your log. The reminder comes back on the date or mileage below, whichever is first, or when you log this job.</p>
+      <form data-form="intervals" data-id="${esc(iv.id || 'new')}" data-vehicle="${esc(v)}" data-job="${esc(job)}">
+      <label>Hide until (month/day/year)<input name="snoozeDate" value="${esc(showDate(laterIso))}"></label>
+      <label>Or until the odometer reaches (miles, optional)<input name="snoozeMiles" inputmode="numeric"></label>
+      <button class="main">Hide reminder</button></form>`];
+  },
+  link(v, id) {
+    const x = data.links.find(l => l.id === id) || {};
+    return [id === 'new' ? `New link: ${v}` : x.title || 'Link', `<form data-form="links" data-id="${esc(id)}" data-vehicle="${esc(v)}">
+      <label>Name<input name="title" required value="${esc(x.title)}" placeholder="Owner's manual"></label>
+      <label>Web address<input name="url" type="url" required value="${esc(x.url)}" placeholder="https://"></label>
+      <label>Notes<textarea name="notes" rows="2">${esc(x.notes)}</textarea></label>
+      <button class="main">Save</button></form>
+      ${id === 'new' ? '' : `<button class="danger" data-delete="links" data-id="${esc(id)}">Delete link</button>`}`];
   },
   setup() {
     const invite = config ? location.origin + location.pathname + '#setup=' + btoa(JSON.stringify(config)) : '';
@@ -279,10 +341,26 @@ function search(q) {
   const hit = (...f) => { const s = f.join(' ').toLowerCase(); return terms.every(t => s.includes(t)); };
   const out = [
     ...data.specs.filter(s => s.value && hit(s.vehicle, s.item, s.value, s.notes, s.job)).map(s => row(link('spec', s.vehicle, s.id), `${s.vehicle}: ${s.item}`, [s.value, s.notes].filter(Boolean).join('\n'))),
-    ...data.log.filter(l => hit(l.vehicle, l.job, l.date, l.miles, l.notes)).sort(byNewest).map(l => row(link('entry', l.vehicle, l.id), `${l.vehicle}: ${l.job}`, [logLine(l), l.notes].filter(Boolean).join('\n'))),
+    ...data.log.filter(l => hit(l.vehicle, l.job, l.date, showDate(l.date), l.miles, l.notes)).sort(byNewest).map(l => row(link('entry', l.vehicle, l.id), `${l.vehicle}: ${l.job}`, [logLine(l), l.notes].filter(Boolean).join('\n'))),
     ...data.vehicles.filter(v => hit(v.name, v.full, v.vin, v.year)).map(v => row(link('vehicle', v.name), v.name, [v.full, v.vin].filter(Boolean).join('\n')))
   ];
   $('#results').innerHTML = out.length ? `<h2>${out.length} found</h2>` + out.slice(0, 80).join('') : '<p class="note">Nothing found.</p>';
+}
+
+async function deleteVehicle(name) {
+  const car = data.vehicles.find(v => v.name === name);
+  if (!car) return;
+  const logs = data.log.filter(l => l.vehicle === name), specs = data.specs.filter(s => s.vehicle === name);
+  const ivs = data.intervals.filter(i => i.vehicle === name), links = data.links.filter(l => l.vehicle === name);
+  const parents = new Set([`v:${name}`, ...logs.map(l => 'l:' + l.id), ...specs.map(s => 's:' + s.id)]);
+  const photos = data.photos.filter(p => parents.has(p.parent) || String(p.parent).startsWith(`j:${name}:`));
+  if (!confirm(`Delete ${name} for everyone?\n\nThis also deletes its ${logs.length} service entries, ${specs.length} details, ${links.length} links and ${photos.length} photos. It can't be undone from the app.`)) return;
+  const ops = [...logs.map(x => ['log', x.id]), ...specs.map(x => ['specs', x.id]), ...ivs.map(x => ['intervals', x.id]),
+    ...links.map(x => ['links', x.id]), ...photos.map(x => ['photos', x.id]), ['vehicles', car.id]];
+  for (const [table, id] of ops) { const op = { opId: uid(), table, id, type: 'delete' }; applyLocal(data, op); queue.push(op); }
+  await persist();
+  for (const p of photos) await idb('images', 'readwrite', o => o.delete(p.id));
+  location.hash = ''; render(); sync();
 }
 
 /* photos are shrunk before saving so they upload over a weak signal */
@@ -324,6 +402,8 @@ document.addEventListener('click', async e => {
     if (navigator.share) return navigator.share({ title: 'Vehicle log setup', url: b.dataset.share }).catch(() => {});
     await navigator.clipboard.writeText(b.dataset.share); return alert('Link copied');
   }
+  if (b.dataset.deleteVehicle) return deleteVehicle(b.dataset.deleteVehicle);
+  if (b.dataset.unsnooze) { await change('intervals', b.dataset.unsnooze, { snoozeDate: '', snoozeMiles: '' }); render(); return sync(); }
   if (b.dataset.delete) {
     if (!confirm('Delete this for everyone?')) return;
     await change(b.dataset.delete, b.dataset.id, null, 'delete');
@@ -366,9 +446,21 @@ document.addEventListener('submit', async e => {
   if (table === 'vehicles' && form.dataset.id === 'new' && data.vehicles.some(v => same(v.name, fields.name))) return alert('You already have a vehicle with that name.');
   if (form.dataset.vehicle) fields.vehicle = form.dataset.vehicle;
   if (form.dataset.job) fields.job = form.dataset.job;
-  if (form.dataset.stamp) fields.read = today();
+  if ('date' in fields) { fields.date = parseDate(fields.date); if (!goodDate(fields.date)) return alert(DATE_HELP); }
+  if (form.dataset.stamp) { fields.read = parseDate(fields.read) || today(); if (!goodDate(fields.read)) return alert(DATE_HELP); }
+  if ('snoozeDate' in fields) {
+    fields.snoozeDate = parseDate(fields.snoozeDate);
+    if (!goodDate(fields.snoozeDate)) return alert(DATE_HELP);
+    if (!fields.snoozeDate && !fields.snoozeMiles) return alert('Pick a date or a mileage.');
+  }
+  if (table === 'links' && !/^https?:\/\//i.test(fields.url)) return alert('The web address should start with https://');
   // Reuse the existing spelling of a job so history stays together.
-  if (table === 'log') fields.job = jobsOf(fields.vehicle).find(j => same(j, fields.job)) || fields.job;
+  if (table === 'log') {
+    fields.job = jobsOf(fields.vehicle).find(j => same(j, fields.job)) || fields.job;
+    // Doing the service ends any hidden reminder for it.
+    const iv = data.intervals.find(i => i.vehicle === fields.vehicle && same(i.job, fields.job));
+    if (iv && (iv.snoozeDate || iv.snoozeMiles)) await change('intervals', iv.id, { snoozeDate: '', snoozeMiles: '' });
+  }
   await change(table, form.dataset.id === 'new' ? uid() : form.dataset.id, fields);
   if (table === 'vehicles' && form.dataset.id === 'new') location.hash = link('v', fields.name); else history.back();
   paintStatus(); sync();
