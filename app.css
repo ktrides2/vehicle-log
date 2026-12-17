@@ -35,3 +35,12 @@ a.row{border:1px solid var(--line);background:var(--card);color:var(--ink);borde
 dialog{border:0;padding:0;max-width:96vw;background:#000}
 dialog img{display:block;max-width:96vw;max-height:80vh}
 dialog div{display:flex;justify-content:space-between;padding:8px;gap:8px}
+
+.duegroup{background:var(--card,var(--bg));border:1px solid var(--line,#ccc);border-radius:14px;margin:0 0 10px;padding:0 0 4px}
+.duegroup>summary{list-style:none;cursor:pointer;display:flex;flex-direction:column;gap:6px;padding:14px 16px;position:relative}
+.duegroup>summary::-webkit-details-marker{display:none}
+.duegroup>summary::after{content:"\25BE";position:absolute;right:16px;top:14px;font-size:1.1em;opacity:.7}
+.duegroup[open]>summary::after{content:"\25B4"}
+.duegroup>summary small{opacity:.8}
+.duegroup>.row{width:calc(100% - 16px);margin:6px 8px 4px}
+.duegroup>summary .tag{align-self:flex-start}

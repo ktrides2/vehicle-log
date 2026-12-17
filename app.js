@@ -180,12 +180,32 @@ const jobsOf = v => [...new Map([...logsFor(v), ...data.intervals.filter(i => i.
 const logLine = l => [showDate(l.date) || 'No date', l.miles && fmt(l.miles) + ' mi', l.hours && l.hours + ' h'].filter(Boolean).join(' · ');
 const photoBlock = parent => `<h2>Photos</h2><div class="photos" data-photos="${esc(parent)}"></div><label>Add a photo<input type="file" accept="image/*" data-add-photo="${esc(parent)}"></label>`;
 
+
+/* Due notices grouped by vehicle; each group expands on tap */
+const openDue = new Set();
+document.addEventListener('toggle', e => { const k = e.target.dataset && e.target.dataset.dueGroup; if (k) e.target.open ? openDue.add(k) : openDue.delete(k); }, true);
+function dueGroups(alerts) {
+  const by = new Map();
+  alerts.forEach(x => by.set(x.i.vehicle, [...(by.get(x.i.vehicle) || []), x]));
+  const groups = [...by.entries()].map(([v, list]) => ({ v, list, level: Math.max(...list.map(x => x.d.level)) }))
+    .sort((a, b) => b.level - a.level || a.v.localeCompare(b.v));
+  return groups.map(g => {
+    const worst = g.list[0];
+    const over = g.list.filter(x => x.d.level === 2).length;
+    const badge = `<span class="tag ${g.level === 2 ? 'over' : 'soon'}">${over ? over + ' overdue' : g.list.length + ' due soon'}${over && g.list.length > over ? ', ' + (g.list.length - over) + ' due soon' : ''}</span>`;
+    return `<details class="duegroup" data-due-group="${esc(g.v)}"${openDue.has(g.v) ? ' open' : ''}>
+      <summary><b>${esc(g.v)}</b><small>${esc(worst.i.job)}${g.list.length > 1 ? ' and ' + (g.list.length - 1) + ' more' : ''}</small>${badge}</summary>
+      ${g.list.map(x => row(link('job', x.i.vehicle, x.i.job), x.i.job, '', dueTag(x.d))).join('')}
+    </details>`;
+  }).join('');
+}
+
 const screens = {
   home() {
     const alerts = data.intervals.map(i => ({ i, d: due(i) })).filter(x => x.d && x.d.level).sort((a, b) => b.d.level - a.d.level);
     return ['Vehicle log', `<input id="q" type="search" placeholder="Search: wrench, filter, torque…" autocomplete="off">
       <div id="results"></div><div id="homeBody">
-      ${alerts.length ? '<h2>Due</h2>' + alerts.map(x => row(link('job', x.i.vehicle, x.i.job), `${x.i.vehicle}: ${x.i.job}`, '', dueTag(x.d))).join('') : ''}
+      ${alerts.length ? '<h2>Due</h2>' + dueGroups(alerts) : ''}
       <h2>Vehicles</h2><div class="grid">${data.vehicles.map(v => row(link('v', v.name), v.name, v.full)).join('')}</div>
       <button class="main" data-go="${link('newvehicle')}">Add a vehicle</button></div>`];
   },
